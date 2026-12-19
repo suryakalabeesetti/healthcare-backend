@@ -1,0 +1,2484 @@
+openapi: 3.0.3
+info:
+  title: Healthcare Backend API
+  version: 1.0.0
+  description: |2
+
+    REST API for a healthcare application: user accounts with JWT authentication,
+    private patient records, a shared doctor directory, and patient-doctor assignments.
+
+    ## Authentication (JWT)
+
+    1. `POST /api/auth/register/` - create an account (public).
+    2. `POST /api/auth/login/` - receive an `access` and a `refresh` token (public).
+    3. Click **Authorize** and paste the **access** token only (Swagger adds `Bearer `).
+       Outside Swagger, send `Authorization: Bearer <access token>`.
+    4. Call the protected Patients, Doctors and Mappings endpoints.
+    5. When the access token expires (401), call `POST /api/auth/token/refresh/` with the
+       `refresh` token to get a new access token (public). Refresh tokens are not rotated.
+
+    Register, login and token refresh are rate limited per client (429 with a
+    `Retry-After` header when exceeded). Every other endpoint requires a valid access token.
+
+    ## Access rules
+
+    - **Patients** are private. Any authenticated user can create patients; each user can
+      list, retrieve, update and delete only their own. Another user's patient returns
+      **404**. The `owner` is always assigned by the backend.
+    - **Doctors** are a shared directory. Every authenticated user can list and retrieve all
+      doctors; only the user who created a doctor can update or delete it (**403** otherwise).
+      `created_by` is assigned by the backend.
+    - **Patient-doctor mappings**: you can assign any existing doctor to your own patients
+      only. A patient-doctor pair can be mapped once (duplicates return **400**). You can see
+      and delete only mappings of your own patients. Deleting a patient or a doctor deletes its
+      mappings. On `/api/mappings/{id}/`, **GET treats `{id}` as a patient ID** and
+      **DELETE treats `{id}` as a mapping ID**.
+
+    ## Pagination
+
+    List endpoints return `{"count", "next", "previous", "results"}` with 10 items per page by
+    default. Use `?page=` and `?page_size=` (maximum 100).
+
+    ## Errors
+
+    Every error response, including unexpected server errors (500), uses one envelope:
+
+    ```json
+    {"success": false, "message": "Human-readable summary.", "errors": null}
+    ```
+
+    `errors` is `null` or, for validation errors, an object mapping field names (or
+    `non_field_errors`) to lists of messages. A 500 response never includes internal details.
+paths:
+  /api/auth/login/:
+    post:
+      operationId: auth_login
+      description: Public endpoint (no token required). Returns a JWT access token,
+        a refresh token and the user profile. Use the access token in Swagger's **Authorize**
+        dialog (paste only the token; Swagger adds the `Bearer` prefix). Wrong email,
+        wrong password and inactive accounts all return the same generic 401 message.
+        Rate limited per client (`login` scope).
+      summary: Log in and obtain JWT tokens
+      tags:
+      - Authentication
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              LoginRequest:
+                value:
+                  email: jane.example@example.com
+                  password: Str0ng-Example-Pass!
+                summary: Login request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                TokensIssued:
+                  value:
+                    access: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example-access-token.signature
+                    refresh: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example-refresh-token.signature
+                    user:
+                      id: 1
+                      name: Jane Example
+                      email: jane.example@example.com
+                      is_active: true
+                      is_staff: false
+                      date_joined: '2026-01-15T09:30:00Z'
+                  summary: Tokens issued
+          description: Authenticated; tokens issued.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingCredentials:
+                  value:
+                    success: false
+                    message: Email and password are required.
+                    errors: null
+                  summary: Missing credentials
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Email or password missing.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidCredentials:
+                  value:
+                    success: false
+                    message: Invalid email or password.
+                    errors: null
+                  summary: Invalid credentials
+          description: Invalid email or password (or inactive account).
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Throttled:
+                  value:
+                    success: false
+                    message: Request was throttled. Expected available in 42 seconds.
+                    errors: null
+                  summary: Throttled
+          description: Rate limit exceeded for this endpoint. A Retry-After header
+            is included.
+  /api/auth/register/:
+    post:
+      operationId: auth_register
+      description: Public endpoint (no token required). Creates a user account. The
+        email is normalized to lowercase and must be unique (case-insensitive). The
+        password must satisfy Django's password validators and is stored hashed; it
+        is never returned. Rate limited per client (`register` scope).
+      summary: Register a new user account
+      tags:
+      - Authentication
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRegistrationRequest'
+            examples:
+              RegisterRequest:
+                value:
+                  name: Jane Example
+                  email: jane.example@example.com
+                  password: Str0ng-Example-Pass!
+                summary: Register request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserRegistrationRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserRegistrationRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              examples:
+                RegisteredUser:
+                  value:
+                    id: 1
+                    name: Jane Example
+                    email: jane.example@example.com
+                    is_active: true
+                    is_staff: false
+                    date_joined: '2026-01-15T09:30:00Z'
+                  summary: Registered user
+          description: Account created.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                DuplicateEmail:
+                  value:
+                    success: false
+                    message: A user with this email already exists.
+                    errors:
+                      email:
+                      - A user with this email already exists.
+                  summary: Duplicate email
+                WeakPassword:
+                  value:
+                    success: false
+                    message: This password is too short. It must contain at least
+                      8 characters.
+                    errors:
+                      password:
+                      - This password is too short. It must contain at least 8 characters.
+                      - This password is too common.
+                      - This password is entirely numeric.
+                  summary: Weak password
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: 'Invalid input: missing fields, blank name, invalid or duplicate
+            email, or weak password.'
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Throttled:
+                  value:
+                    success: false
+                    message: Request was throttled. Expected available in 42 seconds.
+                    errors: null
+                  summary: Throttled
+          description: Rate limit exceeded for this endpoint. A Retry-After header
+            is included.
+  /api/auth/token/refresh/:
+    post:
+      operationId: auth_token_refresh
+      description: Public endpoint (no access token required). Exchanges a valid refresh
+        token for a new access token. Refresh tokens are not rotated, so only `access`
+        is returned. Rate limited per client (`token_refresh` scope).
+      summary: Refresh the JWT access token
+      tags:
+      - Authentication
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRefreshRequest'
+            examples:
+              RefreshRequest:
+                value:
+                  refresh: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example-refresh-token.signature
+                summary: Refresh request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRefreshRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TokenRefreshRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefreshResponse'
+              examples:
+                NewAccessToken:
+                  value:
+                    access: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example-access-token.signature
+                  summary: New access token
+          description: New access token issued.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingRefresh:
+                  value:
+                    success: false
+                    message: This field is required.
+                    errors:
+                      refresh:
+                      - This field is required.
+                  summary: Missing refresh
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: The refresh field is missing.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidRefreshToken:
+                  value:
+                    success: false
+                    message: Token is invalid
+                    errors:
+                      detail: Token is invalid
+                      code: token_not_valid
+                  summary: Invalid refresh token
+          description: The refresh token is invalid or expired.
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Throttled:
+                  value:
+                    success: false
+                    message: Request was throttled. Expected available in 42 seconds.
+                    errors: null
+                  summary: Throttled
+          description: Rate limit exceeded for this endpoint. A Retry-After header
+            is included.
+  /api/doctors/:
+    get:
+      operationId: doctors_list
+      description: Returns a paginated list of all doctors, regardless of who created
+        them. Every authenticated user can view all doctors, but only the user who
+        created a doctor record can update or delete it (others receive 403). `created_by`
+        is set by the backend and cannot be assigned or changed by the client.
+      summary: List all doctors
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - Doctors
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDoctorList'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+    post:
+      operationId: doctors_create
+      description: Creates a doctor record; the authenticated user becomes its creator.
+        Every authenticated user can view all doctors, but only the user who created
+        a doctor record can update or delete it (others receive 403). `created_by`
+        is set by the backend and cannot be assigned or changed by the client.
+      summary: Create a doctor
+      tags:
+      - Doctors
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+            examples:
+              DoctorRequest:
+                value:
+                  name: Dr. Sam Placeholder
+                  specialization: Cardiology
+                  qualification: MBBS, MD
+                  experience_years: 12
+                  phone: +1-555-020-3040
+                  email: sam.placeholder@example.com
+                  hospital_name: Example General Hospital
+                  address: 7 Sample Avenue, Example City
+                summary: Doctor request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Doctor'
+              examples:
+                Doctor:
+                  value:
+                    id: 5
+                    created_by: 1
+                    name: Dr. Sam Placeholder
+                    specialization: Cardiology
+                    qualification: MBBS, MD
+                    experience_years: 12
+                    phone: +1-555-020-3040
+                    email: sam.placeholder@example.com
+                    hospital_name: Example General Hospital
+                    address: 7 Sample Avenue, Example City
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: Doctor created.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidExperience:
+                  value:
+                    success: false
+                    message: Experience must be between 0 and 80 years.
+                    errors:
+                      experience_years:
+                      - Experience must be between 0 and 80 years.
+                  summary: Invalid experience
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Invalid input (e.g. missing required fields, experience outside
+            0-80, invalid phone or email, blank name/specialization/qualification).
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+  /api/doctors/{id}/:
+    get:
+      operationId: doctors_retrieve
+      description: Any authenticated user can retrieve any doctor. Every authenticated
+        user can view all doctors, but only the user who created a doctor record can
+        update or delete it (others receive 403). `created_by` is set by the backend
+        and cannot be assigned or changed by the client.
+      summary: Retrieve a doctor
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of the doctor record.
+        required: true
+      tags:
+      - Doctors
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Doctor'
+              examples:
+                Doctor:
+                  value:
+                    id: 5
+                    created_by: 1
+                    name: Dr. Sam Placeholder
+                    specialization: Cardiology
+                    qualification: MBBS, MD
+                    experience_years: 12
+                    phone: +1-555-020-3040
+                    email: sam.placeholder@example.com
+                    hospital_name: Example General Hospital
+                    address: 7 Sample Avenue, Example City
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Doctor matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No doctor with this ID exists.
+    put:
+      operationId: doctors_update
+      description: Full update; all required fields must be sent. Every authenticated
+        user can view all doctors, but only the user who created a doctor record can
+        update or delete it (others receive 403). `created_by` is set by the backend
+        and cannot be assigned or changed by the client.
+      summary: Replace a doctor (creator only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of the doctor record.
+        required: true
+      tags:
+      - Doctors
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+            examples:
+              DoctorRequest:
+                value:
+                  name: Dr. Sam Placeholder
+                  specialization: Cardiology
+                  qualification: MBBS, MD
+                  experience_years: 12
+                  phone: +1-555-020-3040
+                  email: sam.placeholder@example.com
+                  hospital_name: Example General Hospital
+                  address: 7 Sample Avenue, Example City
+                summary: Doctor request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Doctor'
+              examples:
+                Doctor:
+                  value:
+                    id: 5
+                    created_by: 1
+                    name: Dr. Sam Placeholder
+                    specialization: Cardiology
+                    qualification: MBBS, MD
+                    experience_years: 12
+                    phone: +1-555-020-3040
+                    email: sam.placeholder@example.com
+                    hospital_name: Example General Hospital
+                    address: 7 Sample Avenue, Example City
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidExperience:
+                  value:
+                    success: false
+                    message: Experience must be between 0 and 80 years.
+                    errors:
+                      experience_years:
+                      - Experience must be between 0 and 80 years.
+                  summary: Invalid experience
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Invalid input (e.g. missing required fields, experience outside
+            0-80, invalid phone or email, blank name/specialization/qualification).
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotTheCreator:
+                  value:
+                    success: false
+                    message: You do not have permission to perform this action.
+                    errors: null
+                  summary: Not the creator
+          description: The authenticated user is not the creator of this doctor record.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Doctor matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No doctor with this ID exists.
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+    patch:
+      operationId: doctors_partial_update
+      description: Only the fields sent are changed. Every authenticated user can
+        view all doctors, but only the user who created a doctor record can update
+        or delete it (others receive 403). `created_by` is set by the backend and
+        cannot be assigned or changed by the client.
+      summary: Partially update a doctor (creator only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of the doctor record.
+        required: true
+      tags:
+      - Doctors
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDoctorRequest'
+            examples:
+              PartialUpdate:
+                value:
+                  experience_years: 13
+                summary: Partial update
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDoctorRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDoctorRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Doctor'
+              examples:
+                Doctor:
+                  value:
+                    id: 5
+                    created_by: 1
+                    name: Dr. Sam Placeholder
+                    specialization: Cardiology
+                    qualification: MBBS, MD
+                    experience_years: 12
+                    phone: +1-555-020-3040
+                    email: sam.placeholder@example.com
+                    hospital_name: Example General Hospital
+                    address: 7 Sample Avenue, Example City
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidExperience:
+                  value:
+                    success: false
+                    message: Experience must be between 0 and 80 years.
+                    errors:
+                      experience_years:
+                      - Experience must be between 0 and 80 years.
+                  summary: Invalid experience
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Invalid input (e.g. missing required fields, experience outside
+            0-80, invalid phone or email, blank name/specialization/qualification).
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotTheCreator:
+                  value:
+                    success: false
+                    message: You do not have permission to perform this action.
+                    errors: null
+                  summary: Not the creator
+          description: The authenticated user is not the creator of this doctor record.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Doctor matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No doctor with this ID exists.
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+    delete:
+      operationId: doctors_destroy
+      description: Deletes the doctor. All patient-doctor mappings that reference
+        it are deleted with it (cascade); the patients themselves are not affected.
+        Every authenticated user can view all doctors, but only the user who created
+        a doctor record can update or delete it (others receive 403). `created_by`
+        is set by the backend and cannot be assigned or changed by the client.
+      summary: Delete a doctor (creator only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of the doctor record.
+        required: true
+      tags:
+      - Doctors
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Doctor deleted. No response body.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotTheCreator:
+                  value:
+                    success: false
+                    message: You do not have permission to perform this action.
+                    errors: null
+                  summary: Not the creator
+          description: The authenticated user is not the creator of this doctor record.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Doctor matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No doctor with this ID exists.
+  /api/mappings/:
+    get:
+      operationId: mappings_list
+      description: Returns a paginated list of mappings for patients owned by the
+        authenticated user. Mappings are visible only to the owner of the mapped patient.
+        A doctor can be assigned to your own patients only, but any existing doctor
+        (created by anyone) can be assigned. Each patient-doctor pair can be mapped
+        once. Deleting a patient or a doctor deletes its mappings (cascade).
+      summary: List your patient-doctor mappings
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - Patient-Doctor Mappings
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPatientDoctorMappingList'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+    post:
+      operationId: mappings_create
+      description: '`patient` must be the ID of a patient you own; a patient that
+        does not exist and another user''s patient both return the same 400 error.
+        `doctor` may be any existing doctor. Assigning the same doctor to the same
+        patient twice returns 400. Mappings are visible only to the owner of the mapped
+        patient. A doctor can be assigned to your own patients only, but any existing
+        doctor (created by anyone) can be assigned. Each patient-doctor pair can be
+        mapped once. Deleting a patient or a doctor deletes its mappings (cascade).'
+      summary: Assign a doctor to one of your patients
+      tags:
+      - Patient-Doctor Mappings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientDoctorMappingRequest'
+            examples:
+              MappingRequest:
+                value:
+                  patient: 12
+                  doctor: 5
+                summary: Mapping request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatientDoctorMappingRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatientDoctorMappingRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientDoctorMapping'
+              examples:
+                Mapping:
+                  value:
+                    id: 3
+                    patient: 12
+                    patient_name: Alex Sample
+                    doctor: 5
+                    doctor_name: Dr. Sam Placeholder
+                    doctor_specialization: Cardiology
+                    created_at: '2026-02-02T08:15:00Z'
+                    updated_at: '2026-02-02T08:15:00Z'
+          description: Mapping created.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                DuplicateMapping:
+                  value:
+                    success: false
+                    message: This doctor is already assigned to this patient.
+                    errors:
+                      non_field_errors:
+                      - This doctor is already assigned to this patient.
+                  summary: Duplicate mapping
+                UnknownOrNot-ownedPatient:
+                  value:
+                    success: false
+                    message: No patient found with this ID.
+                    errors:
+                      patient:
+                      - No patient found with this ID.
+                  summary: Unknown or not-owned patient
+                UnknownDoctor:
+                  value:
+                    success: false
+                    message: No doctor found with this ID.
+                    errors:
+                      doctor:
+                      - No doctor found with this ID.
+                  summary: Unknown doctor
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Missing or invalid IDs, patient not owned by you, or duplicate
+            mapping.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+  /api/mappings/{id}/:
+    get:
+      operationId: mappings_patient_doctors_list
+      description: '**On GET, `{id}` is a PATIENT ID** (not a mapping ID). Returns
+        a paginated list of that patient''s mappings, each including the doctor''s
+        ID, name and specialization. A patient with no doctors returns an empty `results`
+        list. A patient that does not exist or belongs to another user returns 404.
+        PUT and PATCH are not supported on this URL (405).'
+      summary: List the doctors assigned to one of your patients
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: PATIENT ID (on GET). The ID of a patient owned by the authenticated
+          user.
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - Patient-Doctor Mappings
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPatientDoctorMappingList'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                PatientNotFound:
+                  value:
+                    success: false
+                    message: No Patient matches the given query.
+                    errors: null
+                  summary: Patient not found
+          description: No patient with this ID exists, or it belongs to another user.
+    delete:
+      operationId: mappings_destroy
+      description: '**On DELETE, `{id}` is a MAPPING ID** (the `id` field of a mapping),
+        not a patient ID. Only the mapping is deleted; the patient and the doctor
+        are kept. A mapping that does not exist or whose patient belongs to another
+        user returns 404. PUT and PATCH are not supported on this URL (405).'
+      summary: Remove a doctor from a patient (delete one mapping)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: MAPPING ID (on DELETE). The `id` of a mapping whose patient you
+          own.
+        required: true
+      tags:
+      - Patient-Doctor Mappings
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Mapping deleted. No response body.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MappingNotFound:
+                  value:
+                    success: false
+                    message: No PatientDoctorMapping matches the given query.
+                    errors: null
+                  summary: Mapping not found
+          description: No mapping with this ID exists, or its patient belongs to another
+            user.
+  /api/patients/:
+    get:
+      operationId: patients_list
+      description: Returns a paginated list of only the authenticated user's patients.
+        Patients are private to the user who created them. `owner` is always set by
+        the backend from the JWT and any `owner` value sent by the client is ignored.
+      summary: List your patients
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - Patients
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPatientList'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+    post:
+      operationId: patients_create
+      description: Creates a patient owned by the authenticated user. Patients are
+        private to the user who created them. `owner` is always set by the backend
+        from the JWT and any `owner` value sent by the client is ignored.
+      summary: Create a patient
+      tags:
+      - Patients
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientRequest'
+            examples:
+              PatientRequest:
+                value:
+                  name: Alex Sample
+                  age: 34
+                  gender: F
+                  phone: +1-555-010-2030
+                  email: alex.sample@example.com
+                  address: 42 Example Street, Sample City
+                  medical_history: Seasonal allergies.
+                summary: Patient request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatientRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatientRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+              examples:
+                Patient:
+                  value:
+                    id: 12
+                    owner:
+                      id: 1
+                      name: Jane Example
+                      email: jane.example@example.com
+                      is_active: true
+                      is_staff: false
+                      date_joined: '2026-01-15T09:30:00Z'
+                    name: Alex Sample
+                    age: 34
+                    gender: F
+                    phone: +1-555-010-2030
+                    email: alex.sample@example.com
+                    address: 42 Example Street, Sample City
+                    medical_history: Seasonal allergies.
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: Patient created.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidPhoneNumber:
+                  value:
+                    success: false
+                    message: Enter a valid phone number containing 7 to 15 digits,
+                      optionally with a leading '+', spaces, hyphens, dots or parentheses.
+                    errors:
+                      phone:
+                      - Enter a valid phone number containing 7 to 15 digits, optionally
+                        with a leading '+', spaces, hyphens, dots or parentheses.
+                  summary: Invalid phone number
+                InvalidAge:
+                  value:
+                    success: false
+                    message: Age must be between 0 and 150.
+                    errors:
+                      age:
+                      - Age must be between 0 and 150.
+                  summary: Invalid age
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Invalid input (e.g. missing required fields, age outside 0-150,
+            invalid gender, phone or email, blank name).
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+  /api/patients/{id}/:
+    get:
+      operationId: patients_retrieve
+      description: Another user's patient returns 404. Patients are private to the
+        user who created them. `owner` is always set by the backend from the JWT and
+        any `owner` value sent by the client is ignored.
+      summary: Retrieve one of your patients
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of a patient owned by the authenticated user.
+        required: true
+      tags:
+      - Patients
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+              examples:
+                Patient:
+                  value:
+                    id: 12
+                    owner:
+                      id: 1
+                      name: Jane Example
+                      email: jane.example@example.com
+                      is_active: true
+                      is_staff: false
+                      date_joined: '2026-01-15T09:30:00Z'
+                    name: Alex Sample
+                    age: 34
+                    gender: F
+                    phone: +1-555-010-2030
+                    email: alex.sample@example.com
+                    address: 42 Example Street, Sample City
+                    medical_history: Seasonal allergies.
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Patient matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No patient with this ID exists, or it belongs to another user
+            (both return 404 so that other users' patient IDs are never revealed).
+    put:
+      operationId: patients_update
+      description: Full update; all required fields must be sent. Another user's patient
+        returns 404. Patients are private to the user who created them. `owner` is
+        always set by the backend from the JWT and any `owner` value sent by the client
+        is ignored.
+      summary: Replace one of your patients
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of a patient owned by the authenticated user.
+        required: true
+      tags:
+      - Patients
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientRequest'
+            examples:
+              PatientRequest:
+                value:
+                  name: Alex Sample
+                  age: 34
+                  gender: F
+                  phone: +1-555-010-2030
+                  email: alex.sample@example.com
+                  address: 42 Example Street, Sample City
+                  medical_history: Seasonal allergies.
+                summary: Patient request
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatientRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatientRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+              examples:
+                Patient:
+                  value:
+                    id: 12
+                    owner:
+                      id: 1
+                      name: Jane Example
+                      email: jane.example@example.com
+                      is_active: true
+                      is_staff: false
+                      date_joined: '2026-01-15T09:30:00Z'
+                    name: Alex Sample
+                    age: 34
+                    gender: F
+                    phone: +1-555-010-2030
+                    email: alex.sample@example.com
+                    address: 42 Example Street, Sample City
+                    medical_history: Seasonal allergies.
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidPhoneNumber:
+                  value:
+                    success: false
+                    message: Enter a valid phone number containing 7 to 15 digits,
+                      optionally with a leading '+', spaces, hyphens, dots or parentheses.
+                    errors:
+                      phone:
+                      - Enter a valid phone number containing 7 to 15 digits, optionally
+                        with a leading '+', spaces, hyphens, dots or parentheses.
+                  summary: Invalid phone number
+                InvalidAge:
+                  value:
+                    success: false
+                    message: Age must be between 0 and 150.
+                    errors:
+                      age:
+                      - Age must be between 0 and 150.
+                  summary: Invalid age
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Invalid input (e.g. missing required fields, age outside 0-150,
+            invalid gender, phone or email, blank name).
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Patient matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No patient with this ID exists, or it belongs to another user
+            (both return 404 so that other users' patient IDs are never revealed).
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+    patch:
+      operationId: patients_partial_update
+      description: Only the fields sent are changed. Another user's patient returns
+        404. Patients are private to the user who created them. `owner` is always
+        set by the backend from the JWT and any `owner` value sent by the client is
+        ignored.
+      summary: Partially update one of your patients
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of a patient owned by the authenticated user.
+        required: true
+      tags:
+      - Patients
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPatientRequest'
+            examples:
+              PartialUpdate:
+                value:
+                  phone: +1-555-010-9999
+                summary: Partial update
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPatientRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPatientRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patient'
+              examples:
+                Patient:
+                  value:
+                    id: 12
+                    owner:
+                      id: 1
+                      name: Jane Example
+                      email: jane.example@example.com
+                      is_active: true
+                      is_staff: false
+                      date_joined: '2026-01-15T09:30:00Z'
+                    name: Alex Sample
+                    age: 34
+                    gender: F
+                    phone: +1-555-010-2030
+                    email: alex.sample@example.com
+                    address: 42 Example Street, Sample City
+                    medical_history: Seasonal allergies.
+                    created_at: '2026-02-01T10:00:00Z'
+                    updated_at: '2026-02-01T10:00:00Z'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                InvalidPhoneNumber:
+                  value:
+                    success: false
+                    message: Enter a valid phone number containing 7 to 15 digits,
+                      optionally with a leading '+', spaces, hyphens, dots or parentheses.
+                    errors:
+                      phone:
+                      - Enter a valid phone number containing 7 to 15 digits, optionally
+                        with a leading '+', spaces, hyphens, dots or parentheses.
+                  summary: Invalid phone number
+                InvalidAge:
+                  value:
+                    success: false
+                    message: Age must be between 0 and 150.
+                    errors:
+                      age:
+                      - Age must be between 0 and 150.
+                  summary: Invalid age
+                MalformedJSON:
+                  value:
+                    success: false
+                    message: 'JSON parse error - Expecting property name enclosed
+                      in double quotes: line 1 column 2 (char 1)'
+                    errors: null
+                  summary: Malformed JSON
+          description: Invalid input (e.g. missing required fields, age outside 0-150,
+            invalid gender, phone or email, blank name).
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Patient matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No patient with this ID exists, or it belongs to another user
+            (both return 404 so that other users' patient IDs are never revealed).
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UnsupportedMediaType:
+                  value:
+                    success: false
+                    message: Unsupported media type "text/plain" in request.
+                    errors: null
+                  summary: Unsupported media type
+          description: The request body is not JSON, form data or multipart data.
+    delete:
+      operationId: patients_destroy
+      description: Deletes the patient. All of its patient-doctor mappings are deleted
+        with it (cascade); the doctors themselves are not affected. Another user's
+        patient returns 404.
+      summary: Delete one of your patients
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: ID of a patient owned by the authenticated user.
+        required: true
+      tags:
+      - Patients
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Patient deleted. No response body.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                MissingToken:
+                  value:
+                    success: false
+                    message: Authentication credentials were not provided.
+                    errors: null
+                  summary: Missing token
+                InvalidOrExpiredToken:
+                  value:
+                    success: false
+                    message: Given token not valid for any token type
+                    errors:
+                      detail: Given token not valid for any token type
+                      code: token_not_valid
+                      messages:
+                      - token_class: AccessToken
+                        token_type: access
+                        message: Token is invalid
+                  summary: Invalid or expired token
+          description: Missing, malformed, expired or invalid JWT access token.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                NotFound:
+                  value:
+                    success: false
+                    message: No Patient matches the given query.
+                    errors: null
+                  summary: Not found
+          description: No patient with this ID exists, or it belongs to another user
+            (both return 404 so that other users' patient IDs are never revealed).
+components:
+  schemas:
+    Doctor:
+      type: object
+      description: |-
+        created_by is read-only and exposed only as its ID — never the
+        creator's email, staff status or other account details — and is always
+        set server-side from request.user, both on create and update.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        created_by:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 255
+        specialization:
+          type: string
+          maxLength: 255
+        qualification:
+          type: string
+          maxLength: 255
+        experience_years:
+          type: integer
+          maximum: 80
+          minimum: 0
+        phone:
+          type: string
+          pattern: ^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().\-]{7,20}$
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        hospital_name:
+          type: string
+          maxLength: 255
+        address:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - created_by
+      - experience_years
+      - id
+      - name
+      - phone
+      - qualification
+      - specialization
+      - updated_at
+    DoctorRequest:
+      type: object
+      description: |-
+        created_by is read-only and exposed only as its ID — never the
+        creator's email, staff status or other account details — and is always
+        set server-side from request.user, both on create and update.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        specialization:
+          type: string
+          minLength: 1
+          maxLength: 255
+        qualification:
+          type: string
+          minLength: 1
+          maxLength: 255
+        experience_years:
+          type: integer
+          maximum: 80
+          minimum: 0
+        phone:
+          type: string
+          minLength: 1
+          pattern: ^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().\-]{7,20}$
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        hospital_name:
+          type: string
+          maxLength: 255
+        address:
+          type: string
+      required:
+      - experience_years
+      - name
+      - phone
+      - qualification
+      - specialization
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          default: false
+          description: Always false for an error response.
+        message:
+          type: string
+          description: One human-readable summary of the error.
+        errors:
+          nullable: true
+          description: null when there is nothing field-specific to report. For validation
+            errors, an object mapping each field name (or `non_field_errors`) to a
+            list of messages. For rejected JWTs, SimpleJWT's error detail object.
+      required:
+      - errors
+      - message
+    GenderEnum:
+      enum:
+      - M
+      - F
+      - O
+      type: string
+      description: |-
+        * `M` - Male
+        * `F` - Female
+        * `O` - Other
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          description: Registered email address.
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          description: Account password.
+      required:
+      - email
+      - password
+    LoginResponse:
+      type: object
+      properties:
+        access:
+          type: string
+          description: 'JWT access token. Send as `Authorization: Bearer <access>`.'
+        refresh:
+          type: string
+          description: JWT refresh token. Exchange at /api/auth/token/refresh/.
+        user:
+          $ref: '#/components/schemas/User'
+      required:
+      - access
+      - refresh
+      - user
+    PaginatedDoctorList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Doctor'
+    PaginatedPatientDoctorMappingList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PatientDoctorMapping'
+    PaginatedPatientList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Patient'
+    PatchedDoctorRequest:
+      type: object
+      description: |-
+        created_by is read-only and exposed only as its ID — never the
+        creator's email, staff status or other account details — and is always
+        set server-side from request.user, both on create and update.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        specialization:
+          type: string
+          minLength: 1
+          maxLength: 255
+        qualification:
+          type: string
+          minLength: 1
+          maxLength: 255
+        experience_years:
+          type: integer
+          maximum: 80
+          minimum: 0
+        phone:
+          type: string
+          minLength: 1
+          pattern: ^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().\-]{7,20}$
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        hospital_name:
+          type: string
+          maxLength: 255
+        address:
+          type: string
+    PatchedPatientRequest:
+      type: object
+      description: |-
+        Owner is read-only and always set server-side from request.user — clients
+        can never assign or change it, in the create or update payload.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        age:
+          type: integer
+          maximum: 150
+          minimum: 0
+        gender:
+          $ref: '#/components/schemas/GenderEnum'
+        phone:
+          type: string
+          minLength: 1
+          pattern: ^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().\-]{7,20}$
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        address:
+          type: string
+        medical_history:
+          type: string
+    Patient:
+      type: object
+      description: |-
+        Owner is read-only and always set server-side from request.user — clients
+        can never assign or change it, in the create or update payload.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        owner:
+          allOf:
+          - $ref: '#/components/schemas/User'
+          readOnly: true
+        name:
+          type: string
+          maxLength: 255
+        age:
+          type: integer
+          maximum: 150
+          minimum: 0
+        gender:
+          $ref: '#/components/schemas/GenderEnum'
+        phone:
+          type: string
+          pattern: ^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().\-]{7,20}$
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        address:
+          type: string
+        medical_history:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - age
+      - created_at
+      - gender
+      - id
+      - name
+      - owner
+      - phone
+      - updated_at
+    PatientDoctorMapping:
+      type: object
+      description: |-
+        "patient" is restricted, per request, to patients owned by the caller
+        (the queryset is swapped in __init__ using the request in context). A
+        nonexistent patient ID and another user's patient ID therefore both
+        surface as the same "does_not_exist" error below — neither case leaks
+        whether a given ID belongs to someone else.
+
+        "doctor" accepts any existing doctor: assignment is never restricted
+        by who created the doctor record.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        patient:
+          type: integer
+        patient_name:
+          type: string
+          readOnly: true
+        doctor:
+          type: integer
+        doctor_name:
+          type: string
+          readOnly: true
+        doctor_specialization:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - doctor
+      - doctor_name
+      - doctor_specialization
+      - id
+      - patient
+      - patient_name
+      - updated_at
+    PatientDoctorMappingRequest:
+      type: object
+      description: |-
+        "patient" is restricted, per request, to patients owned by the caller
+        (the queryset is swapped in __init__ using the request in context). A
+        nonexistent patient ID and another user's patient ID therefore both
+        surface as the same "does_not_exist" error below — neither case leaks
+        whether a given ID belongs to someone else.
+
+        "doctor" accepts any existing doctor: assignment is never restricted
+        by who created the doctor record.
+      properties:
+        patient:
+          type: integer
+        doctor:
+          type: integer
+      required:
+      - doctor
+      - patient
+    PatientRequest:
+      type: object
+      description: |-
+        Owner is read-only and always set server-side from request.user — clients
+        can never assign or change it, in the create or update payload.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        age:
+          type: integer
+          maximum: 150
+          minimum: 0
+        gender:
+          $ref: '#/components/schemas/GenderEnum'
+        phone:
+          type: string
+          minLength: 1
+          pattern: ^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().\-]{7,20}$
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        address:
+          type: string
+        medical_history:
+          type: string
+      required:
+      - age
+      - gender
+      - name
+      - phone
+    TokenRefreshRequest:
+      type: object
+      properties:
+        refresh:
+          type: string
+          minLength: 1
+          description: A valid, unexpired refresh token.
+      required:
+      - refresh
+    TokenRefreshResponse:
+      type: object
+      properties:
+        access:
+          type: string
+          description: A new JWT access token.
+      required:
+      - access
+    User:
+      type: object
+      description: Read-only representation of a user. Never includes the password.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        is_staff:
+          type: boolean
+          readOnly: true
+        date_joined:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - date_joined
+      - email
+      - id
+      - is_active
+      - is_staff
+      - name
+    UserRegistrationRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 255
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - email
+      - name
+      - password
+  securitySchemes:
+    jwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+tags:
+- name: Authentication
+  description: Registration, login and JWT token refresh (public).
+- name: Patients
+  description: Private patient records, visible only to their owner.
+- name: Doctors
+  description: Shared doctor directory; only the creator can modify a doctor.
+- name: Patient-Doctor Mappings
+  description: Assign doctors to your own patients. GET {id} = patient ID, DELETE
+    {id} = mapping ID.

@@ -1,0 +1,43 @@
+# Environment variables (keep only the placeholder template tracked)
+.env
+.env.*
+!.env.example
+
+# Node / Newman test artifacts (reports can contain JWTs)
+node_modules/
+newman/
+*-report.html
+*-report.json
+
+# Test coverage output
+.coverage
+htmlcov/
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Django
+*.sqlite3
+/staticfiles/
+/media/
+
+# Logs
+*.log
+/logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db

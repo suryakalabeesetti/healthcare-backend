@@ -1,0 +1,2491 @@
+{
+  "info": {
+    "_postman_id": "ae714b6f-d3ae-5099-9027-7fbdb021a9f8",
+    "name": "Healthcare Backend API",
+    "description": "Postman collection for the Healthcare Backend (Django REST Framework + JWT).\n\nRun the whole collection in order with the 'Healthcare Local' environment selected. It registers two fictional users (unique emails each run), stores JWTs and resource IDs automatically, runs positive, negative and ownership tests, and finally deletes the patients, doctors and mappings it created.\n\nAuthentication: collection-level Bearer {{access_token}}. Register, login and refresh use No Auth; second-user requests use Bearer {{second_user_access_token}}.\n\nRate limits: register 5/min, login 10/min, refresh 30/min. One full run makes 4 register, 3 login and 1 refresh calls, so wait one minute before running it again.\n\nMapping detail URL: GET /api/mappings/{id}/ takes a PATIENT ID; DELETE /api/mappings/{id}/ takes a MAPPING ID.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Applied to every request in the collection.",
+          "const code = pm.response.code;",
+          "let json = null;",
+          "try { json = pm.response.json(); } catch (e) { json = null; }",
+          "if (code >= 400) {",
+          "    pm.test(\"[envelope] Error uses the standard {success, message, errors} format\", function () {",
+          "        pm.expect(json).to.be.an(\"object\");",
+          "        pm.expect(json).to.have.property(\"success\", false);",
+          "        pm.expect(json.message).to.be.a(\"string\").and.not.empty;",
+          "        pm.expect(json).to.have.property(\"errors\");",
+          "    });",
+          "}",
+          "if (code >= 200 && code < 300 && json !== null) {",
+          "    pm.test(\"[security] Password is never returned\", function () {",
+          "        const hasPassword = function (v) {",
+          "            return v !== null && typeof v === \"object\" &&",
+          "                (Object.prototype.hasOwnProperty.call(v, \"password\") || Object.values(v).some(hasPassword));",
+          "        };",
+          "        pm.expect(hasPassword(json)).to.be.false;",
+          "    });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register user",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Unique fictional email per run, so the collection is repeatable.",
+                  "const stamp = Date.now() + \".\" + Math.floor(Math.random() * 1e6);",
+                  "pm.environment.set(\"user_email\", \"postman.user1.\" + stamp + \"@example.com\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"User profile returned without password\", function () {",
+                  "    pm.expect(body).to.include.keys(\"id\", \"name\", \"email\", \"is_active\", \"is_staff\", \"date_joined\");",
+                  "    pm.expect(body).to.not.have.property(\"password\");",
+                  "    pm.expect(body.email).to.eql(pm.environment.get(\"user_email\"));",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"user_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/register/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman User One\",\n  \"email\": \"{{user_email}}\",\n  \"password\": \"{{user_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register second user",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Unique fictional email per run, so the collection is repeatable.",
+                  "const stamp = Date.now() + \".\" + Math.floor(Math.random() * 1e6);",
+                  "pm.environment.set(\"second_user_email\", \"postman.user2.\" + stamp + \"@example.com\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"User profile returned without password\", function () {",
+                  "    pm.expect(body).to.include.keys(\"id\", \"name\", \"email\", \"is_active\", \"is_staff\", \"date_joined\");",
+                  "    pm.expect(body).to.not.have.property(\"password\");",
+                  "    pm.expect(body.email).to.eql(pm.environment.get(\"second_user_email\"));",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"second_user_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/register/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman User Two\",\n  \"email\": \"{{second_user_email}}\",\n  \"password\": \"{{user_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"JWT access and refresh tokens issued\", function () {",
+                  "    pm.expect(body).to.include.keys(\"access\", \"refresh\", \"user\");",
+                  "    pm.expect(body.access.split(\".\")).to.have.lengthOf(3);",
+                  "    pm.expect(body.refresh.split(\".\")).to.have.lengthOf(3);",
+                  "});",
+                  "pm.test(\"Logged-in user matches the registered user, no password\", function () {",
+                  "    pm.expect(body.user.id).to.eql(pm.environment.get(\"user_id\"));",
+                  "    pm.expect(body.user).to.not.have.property(\"password\");",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "    pm.environment.set(\"access_token\", body.access);",
+                  "    pm.environment.set(\"refresh_token\", body.refresh);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/login/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{user_email}}\",\n  \"password\": \"{{user_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Login second user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"JWT access and refresh tokens issued\", function () {",
+                  "    pm.expect(body).to.include.keys(\"access\", \"refresh\", \"user\");",
+                  "    pm.expect(body.access.split(\".\")).to.have.lengthOf(3);",
+                  "    pm.expect(body.refresh.split(\".\")).to.have.lengthOf(3);",
+                  "});",
+                  "pm.test(\"Logged-in user matches the registered user, no password\", function () {",
+                  "    pm.expect(body.user.id).to.eql(pm.environment.get(\"second_user_id\"));",
+                  "    pm.expect(body.user).to.not.have.property(\"password\");",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "    pm.environment.set(\"second_user_access_token\", body.access);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/login/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{second_user_email}}\",\n  \"password\": \"{{user_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"New access token issued (refresh tokens are not rotated)\", function () {",
+                  "    pm.expect(body.access.split(\".\")).to.have.lengthOf(3);",
+                  "    pm.expect(body).to.not.have.property(\"refresh\");",
+                  "});",
+                  "// Every later request in the run authenticates with the refreshed token.",
+                  "if (pm.response.code === 200) { pm.environment.set(\"access_token\", body.access); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/token/refresh/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "token",
+                "refresh",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Public endpoints (No Auth). Registers two fictional users with unique emails, logs both in, stores their tokens separately, then refreshes user one's access token."
+    },
+    {
+      "name": "Patients",
+      "item": [
+        {
+          "name": "Create patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Patient fields returned\", function () { pm.expect(body).to.include.keys(\"id\", \"owner\", \"name\", \"age\", \"gender\", \"phone\", \"email\", \"address\", \"medical_history\", \"created_at\", \"updated_at\"); });",
+                  "pm.test(\"Owner assigned by backend to the caller\", function () {",
+                  "    pm.expect(body.owner.id).to.eql(pm.environment.get(\"user_id\"));",
+                  "    pm.expect(body.owner).to.not.have.property(\"password\");",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"patient_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Patient One\",\n  \"age\": 34,\n  \"gender\": \"F\",\n  \"phone\": \"+1-555-010-1001\",\n  \"email\": \"patient.one@example.com\",\n  \"address\": \"1 Example Lane, Sample City\",\n  \"medical_history\": \"No known conditions.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create patient (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Patient fields returned\", function () { pm.expect(body).to.include.keys(\"id\", \"owner\", \"name\", \"age\", \"gender\", \"phone\", \"email\", \"address\", \"medical_history\", \"created_at\", \"updated_at\"); });",
+                  "pm.test(\"Owner assigned by backend to the caller\", function () {",
+                  "    pm.expect(body.owner.id).to.eql(pm.environment.get(\"second_user_id\"));",
+                  "    pm.expect(body.owner).to.not.have.property(\"password\");",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"second_patient_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Patient Two\",\n  \"age\": 52,\n  \"gender\": \"M\",\n  \"phone\": \"+1-555-010-2002\",\n  \"email\": \"patient.two@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List patients",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Paginated response structure\", function () {",
+                  "    pm.expect(body).to.include.keys(\"count\", \"next\", \"previous\", \"results\");",
+                  "    pm.expect(body.count).to.be.a(\"number\");",
+                  "    pm.expect(body.results).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"Only the caller's own patients are listed\", function () {",
+                  "    const ids = body.results.map(p => p.id);",
+                  "    pm.expect(ids).to.include(pm.environment.get(\"patient_id\"));",
+                  "    pm.expect(ids).to.not.include(pm.environment.get(\"second_patient_id\"));",
+                  "    body.results.forEach(p => pm.expect(p.owner.id).to.eql(pm.environment.get(\"user_id\")));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Correct patient returned\", function () {",
+                  "    pm.expect(body).to.include.keys(\"id\", \"owner\", \"name\", \"age\", \"gender\", \"phone\", \"email\", \"address\", \"medical_history\", \"created_at\", \"updated_at\");",
+                  "    pm.expect(body.id).to.eql(pm.environment.get(\"patient_id\"));",
+                  "    pm.expect(body.owner.id).to.eql(pm.environment.get(\"user_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Patient fully updated, owner unchanged\", function () {",
+                  "    pm.expect(body.name).to.eql(\"Postman Patient One Updated\");",
+                  "    pm.expect(body.age).to.eql(35);",
+                  "    pm.expect(body.owner.id).to.eql(pm.environment.get(\"user_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Patient One Updated\",\n  \"age\": 35,\n  \"gender\": \"F\",\n  \"phone\": \"+1-555-010-1001\",\n  \"email\": \"patient.one@example.com\",\n  \"address\": \"1 Example Lane, Sample City\",\n  \"medical_history\": \"No known conditions.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Partially update patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Only the sent field changed\", function () {",
+                  "    pm.expect(body.phone).to.eql(\"+1-555-010-1999\");",
+                  "    pm.expect(body.name).to.eql(\"Postman Patient One Updated\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+1-555-010-1999\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Patients are private to their owner. 'Delete patient' runs in the final Cleanup folder so mapping and ownership tests can use the patients first."
+    },
+    {
+      "name": "Doctors",
+      "item": [
+        {
+          "name": "Create doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Doctor fields returned\", function () { pm.expect(body).to.include.keys(\"id\", \"created_by\", \"name\", \"specialization\", \"qualification\", \"experience_years\", \"phone\", \"email\", \"hospital_name\", \"address\", \"created_at\", \"updated_at\"); });",
+                  "pm.test(\"created_by assigned by backend to the caller\", function () {",
+                  "    pm.expect(body.created_by).to.eql(pm.environment.get(\"user_id\"));",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"doctor_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dr. Postman One\",\n  \"specialization\": \"Cardiology\",\n  \"qualification\": \"MBBS, MD\",\n  \"experience_years\": 10,\n  \"phone\": \"+1-555-020-1001\",\n  \"email\": \"doctor.one@example.com\",\n  \"hospital_name\": \"Example General Hospital\",\n  \"address\": \"10 Sample Avenue, Example City\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create doctor (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Doctor fields returned\", function () { pm.expect(body).to.include.keys(\"id\", \"created_by\", \"name\", \"specialization\", \"qualification\", \"experience_years\", \"phone\", \"email\", \"hospital_name\", \"address\", \"created_at\", \"updated_at\"); });",
+                  "pm.test(\"created_by assigned by backend to the caller\", function () {",
+                  "    pm.expect(body.created_by).to.eql(pm.environment.get(\"second_user_id\"));",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"second_doctor_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dr. Postman Two\",\n  \"specialization\": \"Neurology\",\n  \"qualification\": \"MBBS, DM\",\n  \"experience_years\": 15,\n  \"phone\": \"+1-555-020-2002\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List doctors",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Paginated response structure\", function () {",
+                  "    pm.expect(body).to.include.keys(\"count\", \"next\", \"previous\", \"results\");",
+                  "    pm.expect(body.count).to.be.a(\"number\");",
+                  "    pm.expect(body.results).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"Doctors created by both users are visible\", function () {",
+                  "    const ids = body.results.map(d => d.id);",
+                  "    pm.expect(ids).to.include(pm.environment.get(\"doctor_id\"));",
+                  "    pm.expect(ids).to.include(pm.environment.get(\"second_doctor_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/?page_size=100",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page_size",
+                  "value": "100"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List doctors (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Paginated response structure\", function () {",
+                  "    pm.expect(body).to.include.keys(\"count\", \"next\", \"previous\", \"results\");",
+                  "    pm.expect(body.count).to.be.a(\"number\");",
+                  "    pm.expect(body.results).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"Doctors created by both users are visible\", function () {",
+                  "    const ids = body.results.map(d => d.id);",
+                  "    pm.expect(ids).to.include(pm.environment.get(\"doctor_id\"));",
+                  "    pm.expect(ids).to.include(pm.environment.get(\"second_doctor_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/?page_size=100",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page_size",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Any authenticated user can retrieve another user's doctor\", function () {",
+                  "    pm.expect(body).to.include.keys(\"id\", \"created_by\", \"name\", \"specialization\", \"qualification\", \"experience_years\", \"phone\", \"email\", \"hospital_name\", \"address\", \"created_at\", \"updated_at\");",
+                  "    pm.expect(body.id).to.eql(pm.environment.get(\"second_doctor_id\"));",
+                  "    pm.expect(body.created_by).to.eql(pm.environment.get(\"second_user_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/{{second_doctor_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                "{{second_doctor_id}}",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Creator can fully update; created_by unchanged\", function () {",
+                  "    pm.expect(body.name).to.eql(\"Dr. Postman One Updated\");",
+                  "    pm.expect(body.experience_years).to.eql(11);",
+                  "    pm.expect(body.created_by).to.eql(pm.environment.get(\"user_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/{{doctor_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                "{{doctor_id}}",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dr. Postman One Updated\",\n  \"specialization\": \"Cardiology\",\n  \"qualification\": \"MBBS, MD\",\n  \"experience_years\": 11,\n  \"phone\": \"+1-555-020-1001\",\n  \"email\": \"doctor.one@example.com\",\n  \"hospital_name\": \"Example General Hospital\",\n  \"address\": \"10 Sample Avenue, Example City\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Partially update doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Only the sent field changed\", function () {",
+                  "    pm.expect(body.hospital_name).to.eql(\"Example City Clinic\");",
+                  "    pm.expect(body.name).to.eql(\"Dr. Postman One Updated\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/{{doctor_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                "{{doctor_id}}",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hospital_name\": \"Example City Clinic\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "All authenticated users can view all doctors; only the creator may modify or delete. 'Delete doctor' runs in the final Cleanup folder."
+    },
+    {
+      "name": "Patient-Doctor Mappings",
+      "item": [
+        {
+          "name": "Assign doctor to patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Mapping fields returned\", function () { pm.expect(body).to.include.keys(\"id\", \"patient\", \"patient_name\", \"doctor\", \"doctor_name\", \"doctor_specialization\", \"created_at\", \"updated_at\"); });",
+                  "pm.test(\"Mapping links the requested patient and doctor\", function () {",
+                  "    pm.expect(body.patient).to.eql(pm.environment.get(\"patient_id\"));",
+                  "    pm.expect(body.doctor).to.eql(pm.environment.get(\"doctor_id\"));",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"mapping_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patient\": {{patient_id}},\n  \"doctor\": {{doctor_id}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Assign doctor to patient (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201 Created\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Mapping fields returned\", function () { pm.expect(body).to.include.keys(\"id\", \"patient\", \"patient_name\", \"doctor\", \"doctor_name\", \"doctor_specialization\", \"created_at\", \"updated_at\"); });",
+                  "pm.test(\"Mapping links the requested patient and doctor\", function () {",
+                  "    pm.expect(body.patient).to.eql(pm.environment.get(\"second_patient_id\"));",
+                  "    pm.expect(body.doctor).to.eql(pm.environment.get(\"second_doctor_id\"));",
+                  "});",
+                  "if (pm.response.code === 201) { pm.environment.set(\"second_mapping_id\", body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patient\": {{second_patient_id}},\n  \"doctor\": {{second_doctor_id}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List mappings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Paginated response structure\", function () {",
+                  "    pm.expect(body).to.include.keys(\"count\", \"next\", \"previous\", \"results\");",
+                  "    pm.expect(body.count).to.be.a(\"number\");",
+                  "    pm.expect(body.results).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"Only mappings of the caller's own patients are listed\", function () {",
+                  "    const ids = body.results.map(m => m.id);",
+                  "    pm.expect(ids).to.include(pm.environment.get(\"mapping_id\"));",
+                  "    pm.expect(ids).to.not.include(pm.environment.get(\"second_mapping_id\"));",
+                  "    body.results.forEach(m => pm.expect(m.patient).to.eql(pm.environment.get(\"patient_id\")));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get mappings by patient ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Paginated response structure\", function () {",
+                  "    pm.expect(body).to.include.keys(\"count\", \"next\", \"previous\", \"results\");",
+                  "    pm.expect(body.count).to.be.a(\"number\");",
+                  "    pm.expect(body.results).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"GET {id} is a PATIENT ID: returns that patient's doctors\", function () {",
+                  "    pm.expect(body.count).to.be.at.least(1);",
+                  "    body.results.forEach(m => pm.expect(m.patient).to.eql(pm.environment.get(\"patient_id\")));",
+                  "    pm.expect(body.results.map(m => m.doctor)).to.include(pm.environment.get(\"doctor_id\"));",
+                  "    pm.expect(body.results.map(m => m.id)).to.include(pm.environment.get(\"mapping_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                "{{patient_id}}",
+                ""
+              ]
+            },
+            "description": "On GET, the {id} in /api/mappings/{id}/ is a PATIENT ID."
+          },
+          "response": []
+        }
+      ],
+      "description": "Assign doctors to your own patients. GET /api/mappings/{id}/ uses a PATIENT ID; DELETE /api/mappings/{id}/ (in Cleanup) uses a MAPPING ID."
+    },
+    {
+      "name": "Negative & Security Tests",
+      "item": [
+        {
+          "name": "Authentication & Tokens",
+          "item": [
+            {
+              "name": "Duplicate registration",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: email\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"email\");",
+                      "});",
+                      "pm.test(\"Duplicate email reported\", function () { pm.expect(body.errors.email.join(\" \")).to.include(\"already exists\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/auth/register/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "register",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Duplicate User\",\n  \"email\": \"{{user_email}}\",\n  \"password\": \"{{user_password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Invalid registration input",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: name, email, password\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"name\", \"email\", \"password\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/auth/register/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "register",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"\",\n  \"email\": \"not-an-email\",\n  \"password\": \"123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Incorrect login credentials",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 401 Unauthorized\", function () { pm.response.to.have.status(401); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Error message is correct\", function () { pm.expect(body.message).to.eql(\"Invalid email or password.\"); });",
+                      "pm.test(\"No tokens issued\", function () { pm.expect(body).to.not.have.property(\"access\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/auth/login/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{user_email}}\",\n  \"password\": \"Wrong-Example-Pass-0!\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Missing authentication token",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 401 Unauthorized\", function () { pm.response.to.have.status(401); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Error message is correct\", function () { pm.expect(body.message).to.eql(\"Authentication credentials were not provided.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    ""
+                  ]
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Invalid authentication token",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 401 Unauthorized\", function () { pm.response.to.have.status(401); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Token rejected as invalid\", function () { pm.expect(body.errors.code).to.eql(\"token_not_valid\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    ""
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "invalid.jwt.token",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Validation & Missing Records",
+          "item": [
+            {
+              "name": "Invalid patient age",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: age\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"age\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Postman Patient One\",\n  \"age\": 200,\n  \"gender\": \"F\",\n  \"phone\": \"+1-555-010-1001\",\n  \"email\": \"patient.one@example.com\",\n  \"address\": \"1 Example Lane, Sample City\",\n  \"medical_history\": \"No known conditions.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Invalid doctor experience",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: experience_years\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"experience_years\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/doctors/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "doctors",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Dr. Postman One\",\n  \"specialization\": \"Cardiology\",\n  \"qualification\": \"MBBS, MD\",\n  \"experience_years\": 200,\n  \"phone\": \"+1-555-020-1001\",\n  \"email\": \"doctor.one@example.com\",\n  \"hospital_name\": \"Example General Hospital\",\n  \"address\": \"10 Sample Avenue, Example City\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Invalid phone number",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: phone\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"phone\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Postman Patient One\",\n  \"age\": 34,\n  \"gender\": \"F\",\n  \"phone\": \"not-a-phone\",\n  \"email\": \"patient.one@example.com\",\n  \"address\": \"1 Example Lane, Sample City\",\n  \"medical_history\": \"No known conditions.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Invalid email",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: email\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"email\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Postman Patient One\",\n  \"age\": 34,\n  \"gender\": \"F\",\n  \"phone\": \"+1-555-010-1001\",\n  \"email\": \"not-an-email\",\n  \"address\": \"1 Example Lane, Sample City\",\n  \"medical_history\": \"No known conditions.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Retrieve nonexistent patient",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/999999999/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    "999999999",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Retrieve nonexistent doctor",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/doctors/999999999/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "doctors",
+                    "999999999",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Duplicate patient-doctor mapping",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: non_field_errors\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"non_field_errors\");",
+                      "});",
+                      "pm.test(\"Error message is correct\", function () { pm.expect(body.message).to.eql(\"This doctor is already assigned to this patient.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/mappings/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "mappings",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"patient\": {{patient_id}},\n  \"doctor\": {{doctor_id}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Invalid mapping IDs",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: patient, doctor\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"patient\", \"doctor\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/mappings/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "mappings",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"patient\": 999999999,\n  \"doctor\": 999999999\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Ownership & Permissions",
+          "item": [
+            {
+              "name": "Access another user's patient",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/{{second_patient_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    "{{second_patient_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update another user's patient",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/{{second_patient_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    "{{second_patient_id}}",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Hijacked Name\",\n  \"age\": 52,\n  \"gender\": \"M\",\n  \"phone\": \"+1-555-010-2002\",\n  \"email\": \"patient.two@example.com\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete another user's patient",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/patients/{{second_patient_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "patients",
+                    "{{second_patient_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update another user's doctor",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 403 Forbidden\", function () { pm.response.to.have.status(403); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Error message is correct\", function () { pm.expect(body.message).to.eql(\"You do not have permission to perform this action.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/doctors/{{second_doctor_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "doctors",
+                    "{{second_doctor_id}}",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Hijacked Doctor\",\n  \"specialization\": \"Neurology\",\n  \"qualification\": \"MBBS, DM\",\n  \"experience_years\": 15,\n  \"phone\": \"+1-555-020-2002\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete another user's doctor",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 403 Forbidden\", function () { pm.response.to.have.status(403); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Error message is correct\", function () { pm.expect(body.message).to.eql(\"You do not have permission to perform this action.\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/doctors/{{second_doctor_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "doctors",
+                    "{{second_doctor_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Assign doctor to another user's patient",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Field errors reported for: patient\", function () {",
+                      "    pm.expect(body.errors).to.be.an(\"object\");",
+                      "    pm.expect(body.errors).to.include.keys(\"patient\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/mappings/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "mappings",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"patient\": {{second_patient_id}},\n  \"doctor\": {{doctor_id}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Access another user's mappings",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/mappings/{{second_patient_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "mappings",
+                    "{{second_patient_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete another user's mapping",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                      "const body = pm.response.json();"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/mappings/{{second_mapping_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "mappings",
+                    "{{second_mapping_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Verify second user's records are unchanged",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Second user's patient, doctor and mapping survived the attacks\", function () {",
+                      "    pm.expect(body.results.map(m => m.id)).to.include(pm.environment.get(\"second_mapping_id\"));",
+                      "    const m = body.results.find(r => r.id === pm.environment.get(\"second_mapping_id\"));",
+                      "    pm.expect(m.patient_name).to.eql(\"Postman Patient Two\");",
+                      "    pm.expect(m.doctor_name).to.eql(\"Dr. Postman Two\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/api/mappings/{{second_patient_id}}/",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "mappings",
+                    "{{second_patient_id}}",
+                    ""
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{second_user_access_token}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ],
+          "description": "User one (collection token) attacks user two's records. Patients and mappings return 404 (existence not revealed); doctor modifications return 403."
+        }
+      ],
+      "description": "Every error must use the standard envelope {success: false, message, errors} (checked by the collection-level test script)."
+    },
+    {
+      "name": "Cleanup",
+      "item": [
+        {
+          "name": "Delete mapping by mapping ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204 No Content\", function () { pm.response.to.have.status(204); });",
+                  "pm.test(\"Response body is empty\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/{{mapping_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                "{{mapping_id}}",
+                ""
+              ]
+            },
+            "description": "On DELETE, the {id} in /api/mappings/{id}/ is a MAPPING ID."
+          },
+          "response": []
+        },
+        {
+          "name": "Verify mapping removed (GET by patient ID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Mapping gone; patient still exists\", function () {",
+                  "    pm.expect(body.results.map(m => m.id)).to.not.include(pm.environment.get(\"mapping_id\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                "{{patient_id}}",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete mapping by mapping ID (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204 No Content\", function () { pm.response.to.have.status(204); });",
+                  "pm.test(\"Response body is empty\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mappings/{{second_mapping_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mappings",
+                "{{second_mapping_id}}",
+                ""
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204 No Content\", function () { pm.response.to.have.status(204); });",
+                  "pm.test(\"Response body is empty\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify patient deleted",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404 Not Found\", function () { pm.response.to.have.status(404); });",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete patient (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204 No Content\", function () { pm.response.to.have.status(204); });",
+                  "pm.test(\"Response body is empty\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{second_patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{second_patient_id}}",
+                ""
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete doctor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204 No Content\", function () { pm.response.to.have.status(204); });",
+                  "pm.test(\"Response body is empty\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/{{doctor_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                "{{doctor_id}}",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete doctor (second user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204 No Content\", function () { pm.response.to.have.status(204); });",
+                  "pm.test(\"Response body is empty\", function () { pm.expect(pm.response.text()).to.eql(\"\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/doctors/{{second_doctor_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "doctors",
+                "{{second_doctor_id}}",
+                ""
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{second_user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Runs last so no dependent test loses its data. Deletes the fictional mappings (by MAPPING ID), patients and doctors created in this run. The two fictional user accounts remain, because the API has no user-deletion endpoint."
+    }
+  ]
+}
