@@ -110,7 +110,7 @@ flowchart TD
 ## Project Structure
 
 ```text
-Health_Care/
+healthcare-backend/
 ├── config/                     # Django project configuration
 │   ├── settings.py             # Env-based settings: DB, DRF, JWT, throttling, OpenAPI, security
 │   ├── urls.py                 # Root URL routes (API + documentation)
@@ -260,8 +260,8 @@ There is no API endpoint for deleting users; user deletion is only possible thro
 ### 2. Clone the repository
 
 ```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>   # placeholder until the public repository URL is available
-cd Health_Care
+git clone https://github.com/suryakalabeesetti/healthcare-backend.git
+cd healthcare-backend
 ```
 
 ### 3. Create a virtual environment
